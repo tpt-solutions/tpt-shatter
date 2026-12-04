@@ -29,8 +29,8 @@ The point of the layer is that no call can span vaults. A caller that holds the 
 | `VaultBackend` | Trait for one vault's storage: `put`, `get`, and `delete` by `FragmentId`. |
 | `MemoryVault` | In-memory backend for tests. `set_available(false)` simulates an outage to exercise failure paths. |
 | `FileVault` | Encrypted, one-file-per-fragment backend. Supports `purge_expired` for retention. |
-| `Guarded` | Wraps a backend with a circuit breaker and retry policy. |
-| `BreakerConfig`, `BreakerState`, `VaultStatus` | Breaker tuning, the `Closed` / `Open` / `HalfOpen` states, and a snapshot for readiness probes. |
+| `Guarded` | Wraps a backend with a circuit breaker, a call timeout, retries with backoff, and an in-flight bound. |
+| `BreakerConfig`, `BreakerState`, `VaultStatus` | Breaker and call tuning, the `Closed` / `Open` / `HalfOpen` states, and a snapshot for readiness probes. |
 | `Router` | Holds one `Guarded` per vault and routes each call to exactly one of them. |
 | `AccessObserver`, `Access` | Hook that sees every observed read and delete before it happens. Used for canary detection. |
 | `derive_fragment_id`, `keyed_digest` | Keyed HMAC-SHA256 derivation of fragment IDs, with a domain tag per vault. |
@@ -95,7 +95,12 @@ Anyone who holds the router can call the maintenance methods. Keep the router's 
 | --- | --- | --- |
 | `failure_threshold` | 5 | Consecutive failed operations before the breaker opens. |
 | `cooldown_secs` | 30 | Seconds the breaker stays open before it allows a trial call. |
-| `attempts` | 2 | Total attempts per operation. Retries are immediate; backoff is not implemented yet. |
+| `attempts` | 2 | Total attempts per operation. |
+| `retry_backoff` | 20 ms | Wait before the first retry. Each later retry doubles it. |
+| `call_timeout` | 2 s | Longest one backend call may run. At the timeout the caller gets `VaultUnavailable`, and the breaker records a failure. `None` waits indefinitely. |
+| `max_in_flight` | 64 | Calls that may be outstanding at once. A stalled backend call keeps its slot until it returns, so this bounds the threads a stalled vault can hold. |
+
+A timed-out call cannot be cancelled. The backend keeps running, and its result is discarded when it returns.
 
 While a breaker is open, calls fail fast with `VaultUnavailable` instead of waiting on a failing vault. The gateway's `/readyz` reports whether any breaker is open.
 
@@ -121,9 +126,8 @@ While a breaker is open, calls fail fast with `VaultUnavailable` instead of wait
 
 - **Overwrite erasure is not guaranteed on every disk.** Overwriting in place does not guarantee physical erasure on SSDs with wear leveling or on copy-on-write file systems. Full-disk encryption at the host is the stronger control.
 - **Backups are outside this module.** A backup taken before a purge still contains the fragments. Backup retention needs its own policy.
-- **No per-request timeouts.** A slow vault call is bounded only by the caller's deadline. The assembler's `assemble_with_deadline` provides one for reconstruction.
-- **No TLS listener for vault traffic.** Vaults are local files today, so there is no network path to protect. This needs revisiting if vaults move off the host.
-- **Retries are immediate.** There is no backoff yet, so a flapping vault can see a burst of retries.
+- **Timeouts do not stop the call.** `call_timeout` returns control to the caller, but the backend call keeps running. The assembler's `assemble_with_deadline` bounds reconstruction as a whole.
+- **No TLS listener in this crate.** Vault traffic over the network is served by `tpt-shatter-vault-service`, which runs over mTLS. This crate's `FileVault` is local storage only.
 
 ## Testing
 

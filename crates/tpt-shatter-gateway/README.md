@@ -34,6 +34,10 @@ The core logic is transport-neutral. [`Gateway::read`](src/service.rs) takes a t
 | `Response` | `status`, `code`, `fields` (on success only), and `token_hash`. `access_log_line()` never includes the token or any value. |
 | `Writer`, `RecordSink`, `WriteHandler` | The write path. Requires a `Write` token for the shard. |
 | `RateLimiter` | Token bucket per key. Keys are digests, never raw tokens or addresses. |
+| `RemoteAssembler` | A `RecordSource` that asks the assembler service for each record over mTLS, with a connect and I/O timeout. A peer that closes without answering is `ServiceUnavailable`. |
+| `AccessAudit` | Trait for the audit hook. `GatewayAudit` in the gateway service records each read on the gateway's own chain. |
+| `AlarmPeer` | The node's client for a gateway's alarm listener. `push` installs a new token signing key over mTLS, and succeeds only when the peer accepts it. |
+| `remote` | The wire format shared with the assembler service: `encode_record`, `decode_record`, `encode_error`, `decode_error`, `encode_rotation`, `decode_rotation`, and the `ALARM_PATH` and `CANARY_IDS_PATH` routes. |
 | `HttpConfig`, `Shared`, `serve`, `serve_tls` | The HTTP/1.1 server and its shared state. |
 | `server_config`, `acceptor` | Builds a TLS 1.3 server config, optionally requiring client certificates, and wraps it in an acceptor. |
 | `SigningKeyRotator`, `AlarmResponder` | Connects a canary alarm to key rotation and security notification. |

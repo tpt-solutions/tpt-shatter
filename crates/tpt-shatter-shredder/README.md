@@ -34,6 +34,7 @@ The shredder holds no mapping table. Fragment IDs are re-derived from the shard 
 | `erase(router, derivation_key, shard)` | Deletes every fragment for a shard. Returns `EraseReport { rows_removed, verified }`. |
 | `run_reaper(shredder, interval, max_attempts, stop, alerts, on_report)` | Runs `reap` on an interval until a stop flag is set. |
 | `OrphanStore` | The orphan queue, in memory or in a JSON-lines file. |
+| `TombstoneLog` | Records the FragmentIds of an erased shard before erasure deletes them, and replays those deletes after a restore. |
 
 ## How a shred works
 
@@ -81,6 +82,7 @@ assert_eq!(report.fragments_written, 3);
 - **Verified.** After deletion, the call reads back each fragment ID. `verified` is `true` only when none of them is present.
 - **Not observed.** Erasure uses maintenance access, so it cannot trigger a canary alarm.
 - **Errors stop the run.** A vault error returns immediately. Call `erase` again to finish.
+- **Tombstones.** The node's `erase_subject` writes the shard's three FragmentIds to a tombstone log, and syncs it, before it calls `erase`. A backup taken before the erasure still holds those fragments, so the log is kept for the replay. The log holds only keyed FragmentIds and a time, never field values. See `TombstoneLog`.
 
 ## Orphans and the reaper
 
@@ -104,8 +106,8 @@ Orphan records hold a vault label and a fragment ID. A fragment ID reveals nothi
 
 - **Compensation is best effort.** If a compensating delete fails and the orphan log is not in use, a restart loses the orphan. The fragment then stays in its vault until the retention purge removes it.
 - **Abandoned orphans need a person.** The reaper never gives up silently, but it does drop an orphan after `max_attempts`. Operators must watch for abandoned orphans.
-- **Backups are not covered.** `erase` removes live fragments only. Backups are handled outside this crate.
-- **No ingestion service yet.** The shredder is a library. The internal ingestion service with mTLS is not implemented.
+- **Backups are not covered.** `erase` removes live fragments only. After a restore, `TombstoneLog::replay` removes erased fragments that the backup brought back, but only for erasures made through the node.
+- **Ingestion lives in the node.** The shredder is a library. The node's `Node::writer` is the write path, and no separate ingestion service exists.
 - **Overwrite behavior is the vault's.** Erasure relies on the vault's delete, which overwrites in place on the file vault. The vault client's documentation covers what that does and does not guarantee.
 
 ## Testing

@@ -14,5 +14,6 @@ All notable changes to `tpt-shatter-assembler` are documented here. The format f
 
 ### Not yet implemented
 - Memory locking and core-dump hardening (`mlock`, `RLIMIT_CORE`).
-- The internal gRPC interface with mTLS.
 - The statically linked musl build.
+
+The network transport is HTTP/1.1 over mTLS in `tpt-shatter-assembler-service`. The gRPC plan was dropped (see DECISIONS.md).

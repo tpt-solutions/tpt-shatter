@@ -14,6 +14,8 @@ starting point, not a deployable release. Read the gaps below before applying an
 | `policies/admission.rego` | Pod and workload rules: no privileged, no hostPath, pinned images, read-only root, dropped capabilities, memory-only scratch volumes. |
 | `policies/network.rego` | NetworkPolicy rules: a vault accepts only the node, and sends nothing. |
 | `policies/*_test.rego` | Unit tests for both files. |
+| `observability/grafana-dashboard.json` | Grafana dashboard for the node's metrics endpoint. |
+| `observability/prometheus-alerts.yml` | Prometheus alert rules for the same metrics. |
 
 Apply in this order: `namespaces.yaml`, then `network-policies.yaml`, then the workloads.
 The policies are meant to run as an OPA or Gatekeeper validating webhook.
@@ -49,9 +51,11 @@ The policies are meant to run as an OPA or Gatekeeper validating webhook.
    assembler, shredder, or canary crates in its normal dependency tree. It reads records from
    the assembler service over mTLS, and records reads on its own audit chain under its own key.
    Canary alarms reach the gateway through its alarm listener (mTLS, management network). The
-   node pushes a new signing key there when it fires. Still open before the split runs on
-   its own host: the assembler service does not observe canary reads (DECISIONS.md, "Canary
-   alarm propagation"). Not deployed: this directory has no gateway or assembler workload yet.
+   node pushes a new signing key there when it fires. The assembler service watches for canary
+   reads and locks itself on the first one. It cannot rotate the token key, because it holds
+   none, so a split deployment still needs the node's alarm to reach every gateway (DECISIONS.md,
+   "Canary detection on the assembler"). Not deployed: this directory has no gateway or
+   assembler workload yet.
 
 2. **Spec 6.2 forbids persistent volumes on the assembler host, but the node needs disk.**
    The audit chain, the orphan queue, and the analytics log live in `state_dir`. The
@@ -77,9 +81,8 @@ The policies are meant to run as an OPA or Gatekeeper validating webhook.
 
    Certificate issuance and rotation are still open (todo.md, Phase 9 and Phase 12).
 
-5. **Vault names need the new config field.** The node reads one certificate name per
-   vault from `remote_vaults.server_names`. The single `server_name` cannot express three
-   namespaces. This field was added in this change (`tpt-shatter-node` `RemoteVaults`).
+5. **Vault names need `remote_vaults.server_names`.** The node reads one certificate name per
+   vault from it. The single `server_name` cannot express three namespaces.
 
 6. **Schema is a placeholder.** `node.yaml` embeds the field mapping from the node example.
    Replace it with the deployment's real schema, which must be reviewed like code.

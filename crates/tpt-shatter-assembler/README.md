@@ -85,7 +85,7 @@ Use this when a field moves between vaults or a schema version changes. Migrate 
 ## Limitations
 
 - **No memory locking.** `mlock` and `RLIMIT_CORE` hardening are not implemented, so reconstructed values may be written to swap or a core dump.
-- **No internal transport.** The gRPC interface with mTLS is not implemented. Assembly runs in-process.
+- **In-process only.** Assembly runs in-process here. The network service (HTTP/1.1 over mTLS) is `tpt-shatter-assembler-service`, which also watches for canary reads.
 - **No static build.** The statically linked musl build is not set up. It needs Linux host work.
 - **Deadline-bounded fetches keep running.** A vault call that misses the deadline cannot be cancelled, so it finishes in the background.
 - **Migration is not atomic across a shard.** Each fragment is rewritten separately. The shard is readable at every step, but it is not switched to the new version in one operation.

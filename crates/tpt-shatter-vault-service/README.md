@@ -17,3 +17,5 @@ The protocol is HTTP/1.1 over TLS 1.3, one request per connection:
 | `DELETE /v1/fragments/{id}` | `200` with `{"removed": bool}` |
 
 Errors are fixed codes with no body. The service never sees a record, only sealed fragments.
+
+Changes are listed in [CHANGELOG.md](CHANGELOG.md).

@@ -26,7 +26,7 @@ This crate contains no business logic. It defines the words the rest of the syst
 | `ShatterError` | The one error type used across the workspace. Variants are coarse on purpose (for example `InvalidToken`, `Unauthorized`, `VaultUnavailable`) so that callers do not learn internal detail. |
 | `VaultId` | The three vaults (`A`, `B`, `C`) with stable labels and domain-separation tags used in key derivation. `VaultId::ALL` lists them in order. |
 | `ShardKey` | The 32-byte secret that names one record. Zeroized on drop. `Debug` prints `ShardKey(<redacted>)`. Parsed from 64 hex characters with `from_hex`. |
-| `FragmentId` | The 32-byte opaque identifier for one fragment in one vault. Derived from the shard key, so it reveals nothing without the derivation key. |
+| `FragmentId` | The 32-byte opaque identifier for one fragment in one vault. Derived from the shard key, so it reveals nothing without the derivation key. `to_hex` renders it for storage in a log. |
 | `Record` | A flat map from field name to string value. The unit that is shredded into fragments and reassembled. |
 | `ShatterSchema` | Maps each field to exactly one vault, with a version number. Loaded from JSON with `from_json_str` or `load_json_file`, and validated on load. |
 | `CapabilityToken`, `Scope`, `Scopes` | The claims carried by a token: a random ID, the granted scopes (`Read`, `Write`, `Delete`), the issue time, the lifetime, and the bound shard. |

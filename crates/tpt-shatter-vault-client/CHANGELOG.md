@@ -17,3 +17,4 @@ All notable changes to `tpt-shatter-vault-client` are documented here. The forma
 
 ### Changed
 - `keyed_digest` is re-exported from `tpt-shatter-common`, where it now lives.
+- `BreakerConfig` gains three settings. `call_timeout` (default 2 s, `None` waits indefinitely) bounds each backend call. At the timeout the caller gets `VaultUnavailable`, and the breaker records a failure, so a stalled vault opens its breaker. `retry_backoff` (default 20 ms) doubles between attempts. `max_in_flight` (default 64) bounds the calls a stalled vault can hold. A stalled backend call cannot be interrupted, so its slot is held until it returns.

@@ -36,6 +36,6 @@ rotation to the audit chain first. Keep the listener on the management network.
   of it.
 - A restart reloads the token key from provisioning. A gateway that restarts without its node
   disagrees with it on the key, and fails closed until both are reloaded from the same key set.
-- Canary reads made through the assembler service are not detected. See DECISIONS.md.
+- A canary read through the assembler service locks the assembler, so this gateway's reads fail with `503`. It does not rotate this gateway's token key, so tokens still verify here until the node's own alarm reaches this gateway. See DECISIONS.md, "Canary detection on the assembler".
 - The token key is shared with the node's issuer, so compromising this host forges tokens
   for the key's lifetime. That is the spec's stated limit on the token key (7.2).

@@ -20,3 +20,5 @@ The external programs are run directly, with no shell, and are named only on the
 
 This is not a KMS. It has no access control and no audit of its own. The custody procedure is
 part of the security boundary, and the Shamir implementation has not been independently audited.
+
+Changes are listed in [CHANGELOG.md](CHANGELOG.md).

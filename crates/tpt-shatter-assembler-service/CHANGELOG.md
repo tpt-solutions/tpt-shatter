@@ -16,8 +16,8 @@ All notable changes to `tpt-shatter-assembler-service` are documented here. The 
   locks the source, and a locked source refuses reads until restart (`LockedSource`). A list
   that is unreadable, malformed, or from an older epoch is refused and logged.
 - `canary_ids_file`, `alert_log`, and `monitor_interval_secs` in the binary's config.
-  `canary_ids_file` and `alert_log` are required, and the binary refuses to start without a
-  readable canary list.
+  `canary_ids_file` and `alert_log` are required. A list that exists but cannot be read stops
+  startup. A missing list is handled as described below.
 - Stale canary lists are logged as `canary_list_stale` once per stale stretch. The check uses
   the new required `canary_period_secs` (must match the node) and `canary_stale_grace_secs`
   (default 600). Serving continues.
