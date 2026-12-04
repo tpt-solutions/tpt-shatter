@@ -106,7 +106,8 @@ fn a_key_file_must_be_hex_and_private() {
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).expect("mode");
         assert!(read_key_file(&path).is_err(), "group-readable key loaded");
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o400)).expect("mode");
+        // Owner-only, but still writable by the owner so the rewrite below can succeed.
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).expect("mode");
     }
     assert_eq!(read_key_file(&path).expect("key"), [0xAB; 32]);
     fs::write(&path, "zz").expect("write");

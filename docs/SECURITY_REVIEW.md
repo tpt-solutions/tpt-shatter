@@ -34,7 +34,10 @@ This is one reviewer's pass, not an independent audit. Fuzzing is still pending.
 5. **`Assembler::assemble` has no deadline.** Documented as such. The node uses
    `assemble_with_deadline`. The unbounded path stays for migration and tests.
 6. **Stalls do not trip the breaker.** Bounded by the in-flight cap, and now visible: the
-   `tpt_shatter_vault_in_flight` gauge reports calls in flight per vault.
+   `tpt_shatter_vault_in_flight` gauge reports calls in flight per vault. **Now fixed:**
+   `BreakerConfig::call_timeout` (default 2 s) gives each backend call a deadline. A call that
+   misses it returns `VaultUnavailable` and counts as a failure, so a stalled vault opens its
+   breaker. The stalled thread keeps its slot until it returns, so the cap still bounds threads.
 7. **Existence is visible to token holders.** A valid token for a missing shard gets `404`,
    and a valid token for a present shard gets `200`. Anyone holding a valid token already
    knows the shard, so this reveals nothing new. Noted for completeness.

@@ -6,7 +6,7 @@ through **data fragmentation**, **ephemeral in-memory processing**, **strict net
 
 > **Status:** early implementation. Every crate has a working implementation with tests. Known gaps are listed in each crate's README and in the checklist.
 
-- Architecture and rationale: [DESIGN.md](DESIGN.md)
+- Architecture and rationale: [spec.txt](spec.txt) (design specification) and [DECISIONS.md](DECISIONS.md) (decision log)
 - Implementation checklist: [todo.md](todo.md)
 - Decisions: [DECISIONS.md](DECISIONS.md)
 - Contributing: [CONTRIBUTING.md](CONTRIBUTING.md)

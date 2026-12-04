@@ -12,7 +12,7 @@ Resolve these before the implementation phases that depend on them.
 - [x] Confirm license policy: linked Rust crates only; deploy-time tools (OPA, Distroless, Terraform) exempt (see DECISIONS.md)
 - [x] Write allow-list of acceptable licenses (MIT, BSD-2/3, ISC, Unlicense, Zlib, MIT/Apache-2.0 dual, etc.) (`deny.toml`)
 - [x] List spec items that are Apache-only and decide replacements (DECISIONS.md: axum -> hyper, tonic/prost -> HTTP/JSON, parquet/arrow dropped; OpenTelemetry deferred, `tracing` chosen, DECISIONS.md Observability)
-- [ ] Audit licenses of planned deps: axum, tonic, tokio, hmac, sha2, rand, zeroize, serde, thiserror, prost (check each) — PARTIAL: checked with `cargo info` and `cargo deny`; `rand` not yet used
+- [x] Audit licenses of planned deps: axum, tonic, tokio, hmac, sha2, rand, zeroize, serde, thiserror, prost — `cargo deny check` passes (licenses ok); axum, tonic, prost, and rand are not in the normal or build dependency tree (`cargo tree -i`)
 - [x] (Historical, keystone dropped) Verify `tpt-keystone-db` license is compatible (GitHub)
 - [x] Verify `tpt-strata` and `tpt-strata-parquet` licenses are compatible (GitHub)
 - [x] Verify Parquet-related transitive deps (arrow/parquet crates are Apache-only?) and decide whether `tpt-strata-parquet` can be used
@@ -43,7 +43,7 @@ Resolve these before the implementation phases that depend on them.
 - [ ] Define mTLS identity scheme between internal services — PARTIAL: scheme recorded in DECISIONS.md; TLS/mTLS now built on rustls + graviola (no exception needed); certificate issuance pending
 - [ ] Define alarm response: key rotation propagation to gateway/issuer, security notification channel — PARTIAL: recorded in DECISIONS.md; propagation and channel not built
 - [x] Define k-anonymity threshold, noise epsilon, bucketing rules for analytics (k=10, epsilon 1.0, DECISIONS.md)
-- [ ] Add threat-model addenda for decisions above (update spec section 7) — PARTIAL: decisions recorded in DECISIONS.md; DESIGN.md section 7 not yet updated
+- [x] Add threat-model addenda for decisions above (spec.txt section 7.3, dated 2026-12-05; reasoning in DECISIONS.md)
 
 ---
 
@@ -113,7 +113,7 @@ Resolve these before the implementation phases that depend on them.
 - [x] Connection pooling — N/A: no network connections to vaults (`FileVault`)
 - [x] Enforce single-vault queries only (no cross-vault joins at client level)
 - [x] TLS + SCRAM-SHA-256 connection setup — N/A: keystone dropped; vaults are local `FileVault` directories (DECISIONS.md, "Vault storage")
-- [ ] Timeouts, retries, circuit breaker per vault — PARTIAL: breaker and bounded retries done; per-request timeouts pending
+- [ ] Timeouts, retries, circuit breaker per vault — PARTIAL: breaker, bounded retries, and per-call timeouts done (`BreakerConfig::call_timeout`, default 2 s; a timeout counts as a failure). Retries back off exponentially (`BreakerConfig::retry_backoff`, default 20 ms)
 - [x] Vault connection status reporting (for observability)
 - [x] Delete-by-FragmentId operation (needed for GDPR)
 - [x] Mock/in-memory vault implementation for tests
@@ -159,7 +159,7 @@ Resolve these before the implementation phases that depend on them.
 - [ ] Per-request timeout; abort cleanly and zero on cancellation — PARTIAL: the node read path uses `assemble_with_deadline` with a 3 s `READ_DEADLINE`, shorter than the 5 s HTTP timeout, so a stalled read returns `503` and frees its blocking thread. A vault call still running is not cancelled; it finishes in the background and its late body is dropped
 - [x] Handle missing/partial fragments safely (no partial record returned)
 - [ ] Internal gRPC (tonic) interface for the gateway, with mTLS — PARTIAL: HTTP/JSON over mTLS is built (`tpt-shatter-assembler-service`, client `RemoteAssembler`); gRPC was not adopted (see DECISIONS.md)
-- [ ] Statically linked build (musl) with no shell — PARTIAL: pending; needs musl toolchain
+- [ ] Statically linked build (musl) with no shell — PARTIAL: static-pie musl release build of `tpt-shatter-assembler-service` works on Windows with `RUSTFLAGS="-C linker=rust-lld -C link-self-contained=yes"` (no `PT_INTERP`; command in docs/RELEASE.md). No-shell container image not built
 - [ ] Memory-safety tests (see Phase 13) — PARTIAL: pending (see Phase 13)
 - [x] Docs + license headers
 
@@ -171,7 +171,7 @@ Resolve these before the implementation phases that depend on them.
 - [x] Emit to embedded tpt-strata engine — `StrataSink` (`strata.rs`): durable timestamped JSONL first, then the in-memory strata view. Rebuilt from the log on open. `count_by` and `sum_by` are tested, including an empty view and a field no event holds. Node feed wired: accepted writes are anonymized at ingest, held, and emitted once the k-anonymity gate passes (`analytics.rs`, tested)
 - [x] Analytics retention: events are purged from the log and the view after `retention_secs` (`purge_before`, tested; node purge tested with the same window as vault fragments). Decided in DECISIONS.md
 - [x] Signal assembler to zero record after emit
-- [ ] `insight-vault/` setup: strata storage layout and schema for anonymized events — PARTIAL: the feed writes `state_dir/analytics.jsonl` (timestamped, policy-approved fields only). `insight-vault/` is still an empty directory and is not used; deciding whether it should hold that file is part of deployment (Phase 12)
+- [ ] `insight-vault/` setup: strata storage layout and schema for anonymized events — PARTIAL: layout documented in `insight-vault/README.md`; the feed writes `state_dir/analytics.jsonl` (timestamped, policy-approved fields only). The directory is not used by code; deciding whether the log moves there is part of deployment (Phase 12)
 - [x] Decide embedded vs sidecar deployment for strata (embedded, DECISIONS.md)
 - [x] Decide on tpt-strata-parquet bridge: dropped (Apache-only deps; banned in deny.toml)
 - [x] Sample aggregation queries (sum, group by) for BI access — `tpt-shatter-node export-analytics` writes count or sum CSV per group, within the retention window, suppressing groups under k, with formula-injection guarding. Reads the log only, so it is safe while the node runs (tested, and smoke-tested through the binary). Scheduled exports (`analytics.exports`) rewrite CSV files in `export_dir` on an interval, atomically (tested). Delivery to a BI tool is not built (see DECISIONS.md, BI access)
@@ -278,7 +278,7 @@ Resolve these before the implementation phases that depend on them.
 - [x] Integration: full pipeline (shred -> vaults -> assemble -> emit -> strata)
 - [x] Integration: fragments land in the correct vault only
 - [x] Integration: assembler reconstructs record exactly
-- [ ] Integration: emitter writes to tpt-strata and output is anonymized — PARTIAL: checked against MemorySink; strata pending
+- [x] Integration: emitter writes to tpt-strata and output is anonymized — `strata_analytics_log_and_views_contain_no_raw_identifiers` (assembler `tests/pipeline.rs`): shred, assemble, emit into `StrataSink`, and check the JSONL log and count view for raw name and card values
 - [x] Canary tests: inject, query, alarm fires, tokens revoked (alarm path and revocation are tested separately, not in one end-to-end test)
 - [ ] Memory-safety tests: zeroize called; custom allocator asserts memory zeroed after drop — PARTIAL: `Record` is `ZeroizeOnDrop` (compile-time test); allocator-level check pending (needs unsafe, out of policy)
 - [x] Chaos: kill assembler mid-request, no partial data persists — simulated: a read abandoned at its deadline returns no record, removes no fragment, and a later read succeeds (`an_abandoned_read_leaves_no_partial_state_and_a_later_read_succeeds`). Not a process kill
@@ -296,7 +296,7 @@ Resolve these before the implementation phases that depend on them.
 
 ## Phase 14 — Documentation, Compliance & Release
 - [x] README (overview, quick start, license)
-- [ ] Update `DESIGN.md` with resolved gaps and final decisions — PARTIAL: section 12 (stack) updated, section 12a summarizes decisions and threat-model addenda; section 10 gap table not yet marked resolved
+- [ ] Update `spec.txt` with resolved gaps and final decisions — PARTIAL: the design document is `spec.txt` (`DESIGN.md` was removed in b58c1dc; links now point at spec.txt and DECISIONS.md). Section 10.1 records each gap's status; the gap table itself is not yet marked resolved
 - [ ] Operations runbook (deploy, rotate keys, canary alarm response, DR) — PARTIAL: draft in `docs/RUNBOOK.md` grounded in the real APIs; deploy, key delivery, notification, and DR steps are marked GAP until built
 - [x] Compliance mapping notes: GDPR, PCI-DSS, HIPAA, SOC 2 — `docs/COMPLIANCE.md` maps each control to its status and lists the open gaps. Not legal advice; the spec's section 11 overstated several claims, which the file corrects
 - [ ] Security review of assembler and token crates — PARTIAL: one review pass done (docs/SECURITY_REVIEW.md). Fixed the stalled-vault thread growth with a per-vault in-flight cap. Open low-severity items are listed there. Not an independent audit, and fuzzing is pending

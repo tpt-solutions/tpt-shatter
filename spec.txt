@@ -35,7 +35,7 @@ Critically, this system is built entirely on the **TPT ecosystem**, leveraging a
 ```text
 tpt-shatter/
 ├── Cargo.toml                          # Workspace root
-├── DESIGN.md                           # This document
+├── spec.txt                            # This document
 ├── crates/
 │   ├── tpt-shatter-common/             # Shared types, traits, error definitions
 │   ├── tpt-shatter-token/              # Capability token generation & validation
@@ -232,6 +232,21 @@ Compromised HMAC signing key
 All tokens become forgeable. Mitigated by short TTL and canary-triggered key rotation.
 Side-channel attacks (timing, power)
 Out of scope for software architecture. Requires hardware-level mitigation.
+7.3 Decided Addenda (2026-12-05)
+Decisions taken after this section was written. The full reasoning is in DECISIONS.md.
+Attacker replays a stolen token
+A token is replayable for its remaining TTL (60 s default, 300 s maximum) against its bound shard and scopes. A nonce store would make validation stateful, so this is accepted. Key rotation invalidates every token at once.
+Token holder learns the shard key
+The raw ShardKey travels inside the token, so a holder has the routing key for at most the TTL. Vault access still needs the derivation key, which tokens never carry.
+Canary read at the node
+The node rotates its token signing key, invalidating outstanding tokens, and pushes the new key to each gateway over mTLS. A gateway installs it only if it is newer. The push is not durable across restarts.
+Canary read at the assembler
+The assembler holds canary FragmentIds, not the canary key, so a compromised assembler cannot derive the other canaries of the epoch. The first canary read locks every read on the assembler until a person restarts it. The lock does not revoke tokens or reach the node. Gateways fail closed, because their reads stop.
+Stalled vault
+Each vault call has a deadline (2 s default). A call that misses it counts as a vault failure and opens the breaker. Stalled calls keep their in-flight slot until they return, so a stalled vault cannot exhaust threads.
+Gateway reaches a vault
+Separation is enforced in code: the gateway's dependency tree has no vault, assembler, or shredder crates. Network isolation is infrastructure work and is not yet in place.
+
 8. Observability & Logging
 Critical Rule: No component may log sensitive data, payloads, fragments, or reconstructed records.
 What is Logged
@@ -289,6 +304,21 @@ The HMAC key for token signing lives in gateway RAM. How is it initially provisi
 6
 Audit Trail
 Without logging payloads, how do we produce compliance audit logs proving data was accessed legitimately?
+10.1 Status (2026-12-05)
+Each gap is decided in DECISIONS.md. What is built, and what is not:
+1 Disaster Recovery
+Plan decided: per-vault encrypted backups, RPO 24 h, RTO 4 h, quarterly restore drills. Not built: runbook, restore drills, backup jobs.
+2 Inter-Vault Consistency
+Saga and compensation are built in the shredder, with a durable orphan queue and a reaper. Not built: a deployed scheduler for the reaper.
+3 Data Retention & Deletion (GDPR)
+Deletion orchestrator is built, with verification and an erasure record in the audit chain. Not built: backup handling for erased subjects.
+4 Schema Evolution
+Schema version is stored with each fragment, and the assembler refuses a mismatch. Re-shatter migration of one shard is built. Not built: a batch driver. Field removal is refused.
+5 HMAC Key Provisioning
+Keys are sealed under a KEK and unsealed into a tmpfs directory at boot. Two-of-three custody is built in tpt-shatter-kek but not audited. Not built: KMS unwrap, rotation tooling.
+6 Audit Trail
+Tamper-evident keyed chain is built, with verification on open and an export summary. Not built: scheduled compliance export.
+
 11. Compliance Notes
 Regulation
 How tpt-shatter Helps

@@ -12,6 +12,13 @@ about deployment, not code. Every step names the command or file that proves it.
 - [ ] `cargo deny check` (advisories, bans, licenses, sources)
 - [ ] `cargo audit` is clean. It runs in CI through `rustsec/audit-check`; run it locally
       too if `cargo-audit` is installed.
+- [ ] Static assembler build. On Windows, the default linker cannot link musl; use the bundled
+      `rust-lld`:
+      `rustup target add x86_64-unknown-linux-musl`, then
+      `RUSTFLAGS="-C linker=rust-lld -C link-self-contained=yes" cargo build --release -p tpt-shatter-assembler-service --target x86_64-unknown-linux-musl`.
+      Check the result with `readelf -l` (no `PT_INTERP` line means static). Verified on
+      Windows 11 with this toolchain; the static-pie binary is about 4.7 MB. The no-shell
+      container image is not built yet.
 - [ ] Latency measurement recorded, with the output of
       `cargo test -p tpt-shatter-node read_path_latency -- --ignored --nocapture`. It is not a
       gate; record the numbers in the release notes.

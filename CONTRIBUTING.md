@@ -2,7 +2,7 @@
 
 Contributions are by issue only. Please open an issue to report a bug, ask a question, or propose a change. Pull requests and code patches are not accepted.
 
-Read [DESIGN.md](DESIGN.md) first; it is the source of truth for the architecture. The project is licensed under the MIT License or the Apache License, Version 2.0, as in [LICENSE-MIT](LICENSE-MIT) and [LICENSE-APACHE](LICENSE-APACHE).
+Read [spec.txt](spec.txt) first; it is the design specification, and [DECISIONS.md](DECISIONS.md) records the decisions made since. Together they are the source of truth for the architecture. The project is licensed under the MIT License or the Apache License, Version 2.0, as in [LICENSE-MIT](LICENSE-MIT) and [LICENSE-APACHE](LICENSE-APACHE).
 
 ## Issue guidelines
 

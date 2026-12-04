@@ -64,6 +64,10 @@ jobs:
 
   cargo-audit:
     runs-on: ubuntu-latest
+    # rustsec/audit-check creates a check run, which needs checks: write.
+    permissions:
+      contents: read
+      checks: write
     steps:
       - uses: actions/checkout@v4
       - uses: rustsec/audit-check@v2
@@ -74,6 +78,9 @@ jobs:
     # cargo-fuzz needs nightly and libFuzzer, which does not link on Windows. Each target runs
     # for a fixed time; a crash fails the job and the artifact holds the reproducer.
     runs-on: ubuntu-latest
+    env:
+      # rust-toolchain.toml pins 1.97.0, which would override the nightly install below.
+      RUSTUP_TOOLCHAIN: nightly
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@nightly

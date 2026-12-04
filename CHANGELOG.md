@@ -12,6 +12,14 @@ All notable changes to this project are documented here. The format follows
 - `ShatterSchema::from_json_str` and `ShatterSchema::load_json_file` for loading schemas from JSON.
 - `tpt-shatter-anonymize`: bucketing, pseudonymization, Laplace noise, k-anonymity gate, and display masking.
 - `tpt-shatter-token`: HMAC-SHA256 capability tokens with TTL, scope binding, and key rotation.
+- Pipeline test that emits into the embedded `StrataSink` and checks the JSONL log and count view for raw identifiers.
+- `insight-vault/README.md` documents the analytics storage layout.
 
 ### Changed
-- The architecture document is now `DESIGN.md` (previously `spec.txt`).
+- The architecture document is `spec.txt`. Links that pointed at `DESIGN.md` now point at `spec.txt` and `DECISIONS.md`.
+- Vault calls run under a per-call timeout (`BreakerConfig::call_timeout`, default 2 s). A timed-out call counts as a vault failure, so a stalled vault opens its breaker.
+- Vault retries back off exponentially (`BreakerConfig::retry_backoff`, default 20 ms).
+- `spec.txt` gains section 7.3 (decided threat-model addenda) and 10.1 (status of the six known gaps).
+- Static lint (`tpt-shatter-node/tests/log_lint.rs`) fails if a tracing call names a sensitive identifier.
+- cargo-fuzz targets for the token verifier and the audit-line decoder (`fuzz/`), run in CI.
+- Grafana dashboard and Prometheus alert rules (`infrastructure/observability/`).

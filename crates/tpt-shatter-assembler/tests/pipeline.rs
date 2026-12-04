@@ -246,3 +246,37 @@ fn vault_outage_during_read_fails_closed() {
         Some(ShatterError::VaultUnavailable { vault: VaultId::B })
     );
 }
+
+#[test]
+fn strata_analytics_log_and_views_contain_no_raw_identifiers() {
+    use tpt_shatter_emitter::{StrataSink, table_rows};
+
+    let s = stack();
+    let key = shard(0x30);
+    Shredder::new(&s.schema, &s.router, DERIVATION_KEY)
+        .shred(&key, person(RAW_NAME, "1994"))
+        .expect("shred");
+    let rebuilt = Assembler::new(&s.schema, &s.router, DERIVATION_KEY)
+        .assemble(&key)
+        .expect("assemble");
+
+    let path = std::env::temp_dir().join(format!(
+        "tpt-shatter-pipeline-strata-{}.jsonl",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_file(&path);
+    let sink = StrataSink::open(&path).expect("open strata");
+    let emitter = Emitter::new(policy(1), sink);
+    let report = emitter.emit(vec![rebuilt]).expect("emit");
+    assert_eq!(report.emitted, 1);
+
+    let log = std::fs::read_to_string(&path).expect("read log");
+    let counts = emitter.sink().count_by("birth_year").expect("count");
+    let views = format!("{:?}", table_rows(&counts).expect("rows"));
+    for shown in [log.as_str(), views.as_str()] {
+        assert!(!shown.contains(RAW_NAME));
+        assert!(!shown.contains(RAW_CARD));
+    }
+    assert!(log.contains("1990-1999"));
+    let _ = std::fs::remove_file(&path);
+}

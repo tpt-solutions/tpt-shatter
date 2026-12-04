@@ -33,7 +33,7 @@ that is said. Changing a decision means editing this file and the checklist toge
     option of its `Apache-2.0 OR ISC OR MIT-0` license satisfies `deny.toml`.
   - Version 0.3.x pulls in `libcrux-ml-kem` and Apache-only `hax-lib` and
     `libcrux-intrinsics`, plus three open advisories (RUSTSEC-2026-0207, -0208,
-    -0212). Version 0.4.x needs Rust 1.89, above the workspace's 1.85. Do not upgrade
+    -0212). Version 0.4.x needs Rust 1.89, above the workspace's 1.87. Do not upgrade
     without re-running `cargo deny check`.
   - Risk: graviola is pre-1.0 and has not had an independent audit as far as this
     project has checked. Treat the TLS path as a reviewed dependency to revisit at each
@@ -43,7 +43,7 @@ that is said. Changing a decision means editing this file and the checklist toge
   - Implemented in `crates/tpt-shatter-gateway/src/tls.rs` and `http.rs` (`serve_tls`).
     Tested with real handshakes in `crates/tpt-shatter-gateway/tests/tls.rs`, using
     test-only certificates in `tests/fixtures/` (see the README there).
-  - Still open: certificate issuance and rotation for services, the 1.85 MSRV check
+  - Still open: certificate issuance and rotation for services, the 1.87 MSRV check
     for graviola 0.2.1, and the TLS/SCRAM setup for the keystone vault connections (superseded: keystone was dropped, see "Vault storage").
 
 ## Data model
@@ -140,6 +140,19 @@ that is said. Changing a decision means editing this file and the checklist toge
   so this is not a linked dependency. An in-process exporter, built as a workspace crate, is
   deferred until a deployment cannot run a sidecar. That is the one fact that would change
   this decision. The gateway's access log already follows this shape.
+
+## Dependency advisories and MSRV (2026-12-05)
+
+- **Fixed:** `cargo audit` in CI reported RUSTSEC-2026-0385 (`ctutils` 0.4.2), -0382
+  (`rustls-webpki` 0.103.15), unsound -0486 (`rustix` 1.1.5) and -0386 (`tokio` 1.53.2), and
+  a yanked `pin-project-lite` 0.2.17. The lockfile now has `ctutils` 0.4.4, `rustls-webpki`
+  0.103.17, `rustix` 1.1.6, `tokio` 1.54.1 and `pin-project-lite` 0.2.19. `rustls-graviola`
+  stays pinned at 0.2.1.
+- **MSRV raised from 1.85 to 1.87.** The fixed `ctutils` 0.4.4 needs Rust 1.87, and it is the
+  only locked crate above 1.85. It is reached through `digest` 0.11.3 and `hmac`. CI uses the stable
+  toolchain, so it does not test the MSRV directly.
+- **CI:** the `cargo-audit` job now grants `checks: write`, which `rustsec/audit-check`
+  needs to create its check run.
 
 ## Analytics durability (added after the upstream check)
 

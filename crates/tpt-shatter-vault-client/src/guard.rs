@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 TPT Solutions
 
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::{Arc, Mutex, mpsc};
+use std::thread;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use tpt_shatter_common::{FragmentId, ShatterError, VaultId};
 use zeroize::Zeroizing;
@@ -30,12 +31,21 @@ pub struct BreakerConfig {
     pub failure_threshold: u32,
     /// Seconds the breaker stays open before allowing a trial call.
     pub cooldown_secs: u64,
-    /// Total attempts per operation (1 means no retry). Retries are immediate; backoff is pending.
+    /// Total attempts per operation (1 means no retry).
     pub attempts: u32,
+    /// Wait before the first retry. Each later retry waits twice as long as the one before.
+    /// No slot is held during the wait. `Duration::ZERO` retries at once.
+    pub retry_backoff: Duration,
     /// Calls allowed in flight at once. A call that would exceed this fails at once with
     /// `VaultUnavailable`. A stalled vault cannot pile up threads past this bound, because a
     /// stalled call never returns and so never trips the breaker.
     pub max_in_flight: u32,
+    /// Longest a single backend call may run. At the timeout the caller gets
+    /// `VaultUnavailable` and the breaker records a failure, so a stalled vault opens the
+    /// breaker. The backend call cannot be interrupted, so its in-flight slot is held until it
+    /// returns, and `max_in_flight` still bounds the threads a stalled vault can hold. `None`
+    /// waits for the backend indefinitely.
+    pub call_timeout: Option<Duration>,
 }
 
 impl Default for BreakerConfig {
@@ -44,7 +54,9 @@ impl Default for BreakerConfig {
             failure_threshold: 5,
             cooldown_secs: 30,
             attempts: 2,
+            retry_backoff: Duration::from_millis(20),
             max_in_flight: 64,
+            call_timeout: Some(Duration::from_secs(2)),
         }
     }
 }
@@ -127,18 +139,22 @@ impl Breaker {
 /// Only [`ShatterError::VaultUnavailable`] counts as a failure. Logic errors such as
 /// `InvalidParameter` pass through and do not trip the breaker.
 pub struct Guarded {
-    backend: Box<dyn VaultBackend>,
+    backend: Arc<dyn VaultBackend>,
     config: BreakerConfig,
     clock: Clock,
     breaker: Mutex<Breaker>,
-    in_flight: AtomicU32,
+    in_flight: Arc<AtomicU32>,
 }
 
-/// Holds one in-flight slot for the length of a call. Dropping it frees the slot, even if the
-/// backend panics.
-struct InFlightSlot<'a>(&'a AtomicU32);
+/// One backend operation, shareable with the thread that runs it when a timeout is set.
+type Op<T> = Arc<dyn Fn(&dyn VaultBackend) -> Result<T, ShatterError> + Send + Sync>;
 
-impl Drop for InFlightSlot<'_> {
+/// Holds one in-flight slot. Dropping it frees the slot, even if the backend panics. When a
+/// call times out, the slot moves into the thread still running the backend, so the slot
+/// is freed only when that call really returns.
+struct InFlightSlot(Arc<AtomicU32>);
+
+impl Drop for InFlightSlot {
     fn drop(&mut self) {
         self.0.fetch_sub(1, Ordering::SeqCst);
     }
@@ -149,14 +165,14 @@ impl Guarded {
     #[must_use]
     pub fn new(backend: Box<dyn VaultBackend>, config: BreakerConfig, clock: Clock) -> Self {
         Self {
-            backend,
+            backend: Arc::from(backend),
             config,
             clock,
             breaker: Mutex::new(Breaker {
                 phase: Phase::Closed,
                 failures: 0,
             }),
-            in_flight: AtomicU32::new(0),
+            in_flight: Arc::new(AtomicU32::new(0)),
         }
     }
 
@@ -179,39 +195,64 @@ impl Guarded {
 
     /// Stores a fragment through the breaker.
     pub fn put(&self, id: &FragmentId, bytes: &[u8]) -> Result<(), ShatterError> {
-        self.call(|b| b.put(id, bytes))
+        // The bytes are copied so the call can run on another thread. The copy is wiped on drop.
+        let id = id.clone();
+        let bytes = Zeroizing::new(bytes.to_vec());
+        self.call(move |b| b.put(&id, &bytes))
     }
 
     /// Reads a fragment through the breaker.
     pub fn get(&self, id: &FragmentId) -> Result<Option<Zeroizing<Vec<u8>>>, ShatterError> {
-        self.call(|b| b.get(id))
+        let id = id.clone();
+        self.call(move |b| b.get(&id))
     }
 
     /// Deletes a fragment through the breaker.
     pub fn delete(&self, id: &FragmentId) -> Result<bool, ShatterError> {
-        self.call(|b| b.delete(id))
+        let id = id.clone();
+        self.call(move |b| b.delete(&id))
     }
 
-    fn call<T>(
-        &self,
-        op: impl Fn(&dyn VaultBackend) -> Result<T, ShatterError>,
-    ) -> Result<T, ShatterError> {
-        let slot = self.in_flight.fetch_add(1, Ordering::SeqCst);
-        let _slot = InFlightSlot(&self.in_flight);
-        if slot >= self.config.max_in_flight {
-            return Err(ShatterError::VaultUnavailable {
-                vault: self.vault(),
-            });
+    fn unavailable(&self) -> ShatterError {
+        ShatterError::VaultUnavailable {
+            vault: self.vault(),
         }
+    }
+
+    /// Takes an in-flight slot, or `None` when the cap is full. The slot is returned when the
+    /// `None` or the `InFlightSlot` is dropped.
+    fn reserve(&self) -> Option<InFlightSlot> {
+        let prior = self.in_flight.fetch_add(1, Ordering::SeqCst);
+        let slot = InFlightSlot(Arc::clone(&self.in_flight));
+        (prior < self.config.max_in_flight).then_some(slot)
+    }
+
+    fn call<T: Send + 'static>(
+        &self,
+        op: impl Fn(&dyn VaultBackend) -> Result<T, ShatterError> + Send + Sync + 'static,
+    ) -> Result<T, ShatterError> {
+        let op: Op<T> = Arc::new(op);
+        // A full cap sheds load. It is not a vault failure, so the breaker does not see it.
+        let mut first = Some(self.reserve().ok_or_else(|| self.unavailable())?);
         let now = (self.clock)();
         if !self.lock()?.allow(now) {
-            return Err(ShatterError::VaultUnavailable {
-                vault: self.vault(),
-            });
+            return Err(self.unavailable());
         }
         let mut last_error = ShatterError::Internal;
-        for _ in 0..self.config.attempts.max(1) {
-            match op(self.backend.as_ref()) {
+        for attempt in 0..self.config.attempts.max(1) {
+            if attempt > 0 {
+                // Exponential backoff: the first retry waits `retry_backoff`, then double.
+                let factor = 1u32 << (attempt - 1).min(16);
+                thread::sleep(self.config.retry_backoff.saturating_mul(factor));
+            }
+            let slot = match first.take() {
+                Some(slot) => slot,
+                None => match self.reserve() {
+                    Some(slot) => slot,
+                    None => break,
+                },
+            };
+            match self.run(&op, slot) {
                 Ok(value) => {
                     self.lock()?.record_success();
                     return Ok(value);
@@ -222,6 +263,33 @@ impl Guarded {
         }
         self.lock()?.record_failure(now, self.config);
         Err(last_error)
+    }
+
+    /// Runs one attempt. Without a timeout it runs inline. With one, it runs on a thread,
+    /// which owns the slot until the backend returns.
+    fn run<T: Send + 'static>(&self, op: &Op<T>, slot: InFlightSlot) -> Result<T, ShatterError> {
+        let Some(timeout) = self.config.call_timeout else {
+            let result = op(self.backend.as_ref());
+            drop(slot);
+            return result;
+        };
+        let (tx, rx) = mpsc::channel();
+        let backend = Arc::clone(&self.backend);
+        let op = Arc::clone(op);
+        let spawned = thread::Builder::new().spawn(move || {
+            let _slot = slot;
+            // A send fails once the caller has timed out. The late result is dropped here.
+            let _ = tx.send(op(backend.as_ref()));
+        });
+        if spawned.is_err() {
+            return Err(self.unavailable());
+        }
+        match rx.recv_timeout(timeout) {
+            Ok(result) => result,
+            Err(mpsc::RecvTimeoutError::Timeout) => Err(self.unavailable()),
+            // The thread ended without sending, which means the backend panicked.
+            Err(mpsc::RecvTimeoutError::Disconnected) => Err(ShatterError::Internal),
+        }
     }
 
     fn lock(&self) -> Result<std::sync::MutexGuard<'_, Breaker>, ShatterError> {
@@ -286,12 +354,31 @@ mod tests {
     }
 
     #[test]
+    fn retries_wait_with_exponential_backoff() {
+        let config = BreakerConfig {
+            attempts: 3,
+            retry_backoff: Duration::from_millis(30),
+            call_timeout: None,
+            ..BreakerConfig::default()
+        };
+        let (g, vault, _) = setup(config);
+        vault.set_available(false);
+        let started = std::time::Instant::now();
+        assert!(g.put(&id(), b"x").is_err());
+        // Waits of 30 ms and 60 ms come before the second and third attempts. Sleeps never
+        // return early, so the lower bound holds on any machine.
+        assert!(started.elapsed() >= Duration::from_millis(90));
+    }
+
+    #[test]
     fn opens_after_threshold_and_rejects_without_calling_vault() {
         let config = BreakerConfig {
             failure_threshold: 2,
             cooldown_secs: 30,
             attempts: 1,
             max_in_flight: 64,
+            retry_backoff: Duration::ZERO,
+            call_timeout: None,
         };
         let (g, vault, _) = setup(config);
         vault.set_available(false);
@@ -311,6 +398,8 @@ mod tests {
             cooldown_secs: 10,
             attempts: 1,
             max_in_flight: 64,
+            retry_backoff: Duration::ZERO,
+            call_timeout: None,
         };
         let (g, vault, now) = setup(config);
         vault.set_available(false);
@@ -329,6 +418,8 @@ mod tests {
             cooldown_secs: 10,
             attempts: 1,
             max_in_flight: 64,
+            retry_backoff: Duration::ZERO,
+            call_timeout: None,
         };
         let (g, vault, now) = setup(config);
         vault.set_available(false);
@@ -363,6 +454,8 @@ mod tests {
             cooldown_secs: 10,
             attempts: 3,
             max_in_flight: 64,
+            retry_backoff: Duration::ZERO,
+            call_timeout: None,
         };
         let g = Guarded::new(Box::new(Rejecting), config, system_clock());
         for _ in 0..3 {
@@ -420,6 +513,7 @@ mod in_flight_tests {
         let config = BreakerConfig {
             attempts: 1,
             max_in_flight: 2,
+            call_timeout: None,
             ..BreakerConfig::default()
         };
         let guard = Arc::new(Guarded::new(
@@ -455,5 +549,92 @@ mod in_flight_tests {
             assert_eq!(handle.join().expect("join"), Ok(None));
         }
         assert_eq!(guard.in_flight.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn a_stalled_call_times_out_and_opens_the_breaker() {
+        let (release, stalled) = mpsc::channel();
+        let config = BreakerConfig {
+            attempts: 1,
+            failure_threshold: 2,
+            call_timeout: Some(Duration::from_millis(50)),
+            ..BreakerConfig::default()
+        };
+        let guard = Guarded::new(
+            Box::new(StallingVault {
+                release: Mutex::new(stalled),
+            }),
+            config,
+            Box::new(|| 0),
+        );
+
+        for _ in 0..2 {
+            assert_eq!(
+                guard.get(&id()).err(),
+                Some(ShatterError::VaultUnavailable { vault: VaultId::A })
+            );
+        }
+        // Two timed-out calls are two failures, so the breaker is open and refuses at once.
+        assert_eq!(guard.status().expect("status").state, BreakerState::Open);
+        assert_eq!(
+            guard.get(&id()).err(),
+            Some(ShatterError::VaultUnavailable { vault: VaultId::A })
+        );
+
+        // The stalled calls still hold their slots until the backend returns.
+        assert_eq!(guard.in_flight.load(Ordering::SeqCst), 2);
+        release.send(()).expect("release");
+        release.send(()).expect("release");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while guard.in_flight.load(Ordering::SeqCst) != 0 {
+            assert!(Instant::now() < deadline, "slots were never released");
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn a_timed_out_call_keeps_its_slot_and_a_full_cap_is_not_a_failure() {
+        let (release, stalled) = mpsc::channel();
+        let config = BreakerConfig {
+            attempts: 1,
+            max_in_flight: 1,
+            failure_threshold: 5,
+            call_timeout: Some(Duration::from_millis(50)),
+            ..BreakerConfig::default()
+        };
+        let guard = Guarded::new(
+            Box::new(StallingVault {
+                release: Mutex::new(stalled),
+            }),
+            config,
+            Box::new(|| 0),
+        );
+
+        assert_eq!(
+            guard.get(&id()).err(),
+            Some(ShatterError::VaultUnavailable { vault: VaultId::A })
+        );
+        assert_eq!(guard.status().expect("status").consecutive_failures, 1);
+        assert_eq!(guard.status().expect("status").in_flight, 1);
+
+        // The slot is still held by the stalled thread, so the next call is shed at once and
+        // the breaker does not count it.
+        assert_eq!(
+            guard.get(&id()).err(),
+            Some(ShatterError::VaultUnavailable { vault: VaultId::A })
+        );
+        assert_eq!(guard.status().expect("status").consecutive_failures, 1);
+
+        // One token frees the stalled call. The second is for the healthy call below, because
+        // every `get` on this vault blocks until released.
+        release.send(()).expect("release");
+        release.send(()).expect("release");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while guard.in_flight.load(Ordering::SeqCst) != 0 {
+            assert!(Instant::now() < deadline, "slot was never released");
+            thread::sleep(Duration::from_millis(5));
+        }
+        // With the slot back, a call goes through again.
+        assert_eq!(guard.get(&id()).expect("get"), None);
     }
 }
