@@ -88,9 +88,9 @@ jobs:
         with:
           tool: cargo-fuzz
       - name: token_verify
-        run: cargo fuzz run token_verify -- -max_total_time=60
+        run: cargo fuzz run --target x86_64-unknown-linux-gnu token_verify -- -max_total_time=60
       - name: audit_decode_line
-        run: cargo fuzz run audit_decode_line -- -max_total_time=60
+        run: cargo fuzz run --target x86_64-unknown-linux-gnu audit_decode_line -- -max_total_time=60
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
