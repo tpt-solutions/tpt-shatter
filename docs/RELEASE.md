@@ -46,7 +46,8 @@ A release can pass sections 1 to 3 and still be unsafe to deploy. Before deployi
 each of these is either built or accepted in writing:
 
 - Key delivery is from environment variables; there is no secret store (RUNBOOK section 1).
-- No backups, restore tooling, or restore drill. Erasure does not reach backups.
+- No backups, or restore drill. Erasure reaches backups only through the tombstone replay
+  (`replay-tombstones`), which an operator must run after each restore.
 - Key destruction is not wired into erasure, so overwrite erasure is not guaranteed on SSDs
   or copy-on-write volumes.
 - Canary alarms write to a log file; no pager or webhook delivery.

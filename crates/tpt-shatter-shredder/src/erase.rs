@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 TPT Solutions
 
-use tpt_shatter_common::{ShardKey, ShatterError, VaultId};
+use tpt_shatter_common::{FragmentId, ShardKey, ShatterError, VaultId};
 use tpt_shatter_vault_client::{Router, derive_fragment_id};
 
 /// Outcome of an [`erase`] call.
@@ -11,6 +11,18 @@ pub struct EraseReport {
     pub rows_removed: usize,
     /// True when a read-back after deletion found no fragment in any vault.
     pub verified: bool,
+}
+
+/// The FragmentIds of `shard`, one per vault, in [`VaultId::ALL`] order.
+pub fn fragment_ids(
+    derivation_key: &[u8],
+    shard: &ShardKey,
+) -> Result<[FragmentId; 3], ShatterError> {
+    let mut ids = Vec::with_capacity(VaultId::ALL.len());
+    for vault in VaultId::ALL {
+        ids.push(derive_fragment_id(derivation_key, shard, vault)?);
+    }
+    ids.try_into().map_err(|_| ShatterError::Internal)
 }
 
 /// Deletes every fragment for `shard` across all vaults (GDPR erasure).

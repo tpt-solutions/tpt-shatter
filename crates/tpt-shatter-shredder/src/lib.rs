@@ -16,8 +16,10 @@ mod erase;
 mod orphans;
 mod reaper;
 mod shred;
+mod tombstone;
 
-pub use erase::{EraseReport, erase};
+pub use erase::{EraseReport, erase, fragment_ids};
 pub use orphans::OrphanStore;
 pub use reaper::run_reaper;
 pub use shred::{ReapReport, ShredReport, Shredder};
+pub use tombstone::{ReplayReport, TombstoneLog};

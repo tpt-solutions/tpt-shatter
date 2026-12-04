@@ -36,7 +36,9 @@ use tpt_shatter_gateway::{
     AccessAudit, AlarmPeer, AlarmResponder, Gateway, HttpConfig, RateLimiter, RecordSink,
     RecordSource, Shared, SigningKeyRotator, WriteHandler, Writer,
 };
-use tpt_shatter_shredder::{EraseReport, OrphanStore, Shredder, erase};
+use tpt_shatter_shredder::{
+    EraseReport, OrphanStore, ReplayReport, Shredder, TombstoneLog, erase, fragment_ids,
+};
 use tpt_shatter_vault_service::{RemoteVault, client_tls_from_files};
 
 use access_audit::NodeAudit;
@@ -55,6 +57,7 @@ use tpt_shatter_vault_client::{
 /// File names inside the state directory.
 const ORPHAN_LOG: &str = "orphans.jsonl";
 const AUDIT_LOG: &str = "audit.jsonl";
+const TOMBSTONE_LOG: &str = "tombstones.jsonl";
 const ALERT_LOG: &str = "alerts.jsonl";
 const ANALYTICS_LOG: &str = "analytics.jsonl";
 const CANARY_EPOCH: &str = "canary_epoch";
@@ -461,6 +464,8 @@ pub struct Node {
     audit: Arc<AuditStore>,
     /// The gateway's and writer's audit hook over `audit`.
     access_audit: Arc<dyn AccessAudit>,
+    /// Tombstones for erased subjects, replayed after a restore.
+    tombstones: Arc<TombstoneLog>,
     /// The analytics feed, when the config enables it.
     analytics: Option<Arc<Analytics>>,
     /// The same vault instances the router uses, kept for the purge pass.
@@ -578,6 +583,7 @@ impl Node {
             keys.audit,
         )?);
         let access_audit: Arc<dyn AccessAudit> = Arc::new(NodeAudit::new(Arc::clone(&audit)));
+        let tombstones = Arc::new(TombstoneLog::open(&config.state_dir.join(TOMBSTONE_LOG))?);
         let metrics = Arc::new(Metrics::default());
         let source = Source {
             schema: Arc::clone(&schema),
@@ -659,6 +665,7 @@ impl Node {
             config,
             schema,
             router,
+            tombstones,
             watch,
             rotation,
             derivation: keys.derivation,
@@ -778,11 +785,20 @@ impl Node {
     }
 
     /// Erases every fragment for `shard` (GDPR erasure). The request is recorded in the audit
-    /// chain before any deletion, and the call fails if the record cannot be written, so no
-    /// erasure happens unrecorded. Repeating the call is safe (see `erase`).
+    /// chain, and a tombstone for the shard's FragmentIds is synced to the tombstone log,
+    /// both before any deletion. The call fails if either write fails, so no erasure happens
+    /// unrecorded. Repeating the call is safe (see `erase`).
     pub fn erase_subject(&self, shard: &ShardKey, now: u64) -> Result<EraseReport, ShatterError> {
         access_audit::record_erasure(&self.audit, shard, now)?;
+        let ids = fragment_ids(&self.derivation, shard)?;
+        self.tombstones.record(&ids, now)?;
         erase(&self.router, &self.derivation, shard)
+    }
+
+    /// Replays the tombstone log against the vaults: deletes every erased fragment that a
+    /// restore brought back. Run it after restoring a backup, before serving reads.
+    pub fn replay_tombstones(&self) -> Result<ReplayReport, ShatterError> {
+        self.tombstones.replay(&self.router)
     }
 
     /// Erases the fragments in all three vaults whose retention has run out at `now`.
@@ -1630,6 +1646,53 @@ mod tests {
             .collect();
         assert_eq!(erasures.len(), 2, "one record per erasure request");
         assert!(erasures.iter().all(|r| r.event().vault.is_none()));
+        fs::remove_dir_all(&root).expect("cleanup");
+    }
+
+    #[test]
+    fn a_restored_backup_is_erased_again_by_the_tombstone_replay() {
+        use tpt_shatter_common::VaultId;
+        use tpt_shatter_shredder::fragment_ids;
+
+        let root = temp_root("tombstone");
+        let node = Node::build(config(&root), keys()).expect("build");
+        let now = now_secs();
+        node.shredder().shred(&shard(), record()).expect("shred");
+
+        // Keep the fragment bytes as a backup would hold them.
+        let router = node.router();
+        let ids = fragment_ids(&keys().derivation, &shard()).expect("ids");
+        let backup: Vec<_> = VaultId::ALL
+            .iter()
+            .zip(ids.iter())
+            .map(|(vault, id)| {
+                let bytes = router
+                    .get_maintenance(*vault, id)
+                    .expect("get")
+                    .expect("fragment present");
+                (*vault, id.clone(), bytes.to_vec())
+            })
+            .collect();
+
+        node.erase_subject(&shard(), now).expect("erase");
+        assert!(
+            !node
+                .router()
+                .contains_maintenance(VaultId::A, &ids[0])
+                .expect("contains")
+        );
+
+        // Restore the backup: the erased fragments come back.
+        for (vault, id, bytes) in &backup {
+            router.put(*vault, id, bytes).expect("restore");
+        }
+        let replay = node.replay_tombstones().expect("replay");
+        assert_eq!(replay.entries, 1);
+        assert_eq!(replay.rows_removed, 3);
+        assert!(replay.verified);
+        for (vault, id, _) in &backup {
+            assert!(!router.contains_maintenance(*vault, id).expect("contains"));
+        }
         fs::remove_dir_all(&root).expect("cleanup");
     }
 

@@ -52,8 +52,11 @@ fn run() -> Result<(), String> {
     if args.get(1).map(String::as_str) == Some("export-audit") {
         return run_export_audit(&args[2..]);
     }
+    if args.get(1).map(String::as_str) == Some("replay-tombstones") {
+        return run_replay_tombstones(&args[2..]);
+    }
     let path = args.get(1).ok_or(
-        "usage: tpt-shatter-node <config.json> | export-analytics <config.json> <group> [value] | export-audit <config.json>",
+        "usage: tpt-shatter-node <config.json> | export-analytics <config.json> <group> [value] | export-audit <config.json> | replay-tombstones <config.json>",
     )?;
     let config = load_config(Path::new(&path)).map_err(|e| format!("config: {e}"))?;
     let keys = load_keys().map_err(|e| {
@@ -178,6 +181,31 @@ fn run_export_audit(args: &[String]) -> Result<(), String> {
     let json = export_audit(&config, &keys).map_err(|e| format!("export: {e}"))?;
     println!("{json}");
     Ok(())
+}
+
+/// `replay-tombstones <config.json>`: after a restore from backup, deletes every fragment of an
+/// erased subject that the backup brought back, and prints the counts. Run it before the node
+/// serves reads. Repeating it is safe.
+fn run_replay_tombstones(args: &[String]) -> Result<(), String> {
+    const USAGE: &str = "usage: tpt-shatter-node replay-tombstones <config.json>";
+    let [config_path] = args else {
+        return Err(USAGE.to_owned());
+    };
+    let config = load_config(Path::new(config_path)).map_err(|e| format!("config: {e}"))?;
+    let keys = load_keys().map_err(|e| format!("keys: {e}"))?;
+    let node = Node::build(config, keys).map_err(|e| format!("build: {e}"))?;
+    let report = node
+        .replay_tombstones()
+        .map_err(|e| format!("replay: {e}"))?;
+    println!(
+        "tombstones: entries={} rows_removed={} verified={}",
+        report.entries, report.rows_removed, report.verified
+    );
+    if report.verified {
+        Ok(())
+    } else {
+        Err("replay did not verify: a tombstoned fragment is still present".to_owned())
+    }
 }
 
 /// Writes the scheduled analytics exports once per interval, until stopped. Does nothing

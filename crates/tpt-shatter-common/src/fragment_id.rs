@@ -30,6 +30,19 @@ impl FragmentId {
         decode_hex::<FRAGMENT_ID_LEN>(hex).map(Self)
     }
 
+    /// Renders the identifier as 64 lowercase hex characters, for storage in a log.
+    #[must_use]
+    pub fn to_hex(&self) -> String {
+        use std::fmt::Write as _;
+        self.0.iter().fold(
+            String::with_capacity(FRAGMENT_ID_LEN * 2),
+            |mut out, byte| {
+                let _ = write!(out, "{byte:02x}");
+                out
+            },
+        )
+    }
+
     /// Returns the raw identifier bytes. Callers must not log them.
     #[must_use]
     pub const fn as_bytes(&self) -> &[u8; FRAGMENT_ID_LEN] {
@@ -86,6 +99,7 @@ mod tests {
     fn hex_round_trips_and_rejects_bad_input() {
         let id = FragmentId::from_hex(&"ab".repeat(FRAGMENT_ID_LEN)).expect("valid hex");
         assert_eq!(id.as_bytes(), &[0xAB; FRAGMENT_ID_LEN]);
+        assert_eq!(id.to_hex(), "ab".repeat(FRAGMENT_ID_LEN));
         assert_eq!(
             FragmentId::from_hex("abc"),
             Err(ShatterError::InvalidShardKey)

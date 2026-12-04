@@ -106,8 +106,13 @@ that is said. Changing a decision means editing this file and the checklist toge
 - **Custody:** split across three custodians, 2-of-3 to recover.
 - **Backups:** per-vault, encrypted, with a recovery point objective of 24 hours and a
   recovery time objective of 4 hours. Restore drills are quarterly.
-- **Erasure:** delete by FragmentId in every vault, then write a tombstone. Backups are
-  handled by expiry or by replaying tombstones on restore.
+- **Erasure:** write a tombstone first, then delete by FragmentId in every vault. The
+  tombstone is three FragmentIds per shard, synced to `tombstones.jsonl`. Writing it first
+  means a crash mid-erasure can never leave fragments that a restore brings back with no
+  record to remove them; a repeat of the erasure finishes the job. Backups are handled by
+  replaying tombstones after a restore (`tpt-shatter-node replay-tombstones`), which deletes
+  again from every vault and reads back. Built in `tpt-shatter-shredder` (`tombstone.rs`).
+  Not built: the backups themselves, and an audit record for each replay.
 
 ## Audit
 

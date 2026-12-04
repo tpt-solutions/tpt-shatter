@@ -152,8 +152,11 @@ When the canary detects a canary FragmentId being read through the vault router:
 2. Call `erase(router, derivation_key, shard)`. It deletes in every vault and then reads
    back to verify. The call is idempotent, so repeat it on any error.
 3. If `EraseReport::verified` is false, repeat the call and escalate if it stays false.
-4. **GAP:** backups. Erased subjects must be removed from backups by expiry or by
-   replaying tombstones on restore. This is not yet built.
+4. Backups: after restoring any vault from backup, run
+   `tpt-shatter-node replay-tombstones <config.json>` before the node serves reads. It
+   deletes every erased fragment the restore brought back, verifies, and exits non-zero if
+   any remains. The tombstone log is written by step 2. **GAP:** the backups themselves
+   (per-vault encrypted backup, restore drill) are not built, and replays are not audited.
 5. **GAP:** overwrite erasure is not guaranteed on SSDs with wear leveling or on
    copy-on-write file systems. The fallback is destroying the vault key, which makes every
    fragment file unreadable. Key destruction is not wired into erasure yet.

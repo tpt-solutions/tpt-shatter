@@ -218,7 +218,7 @@ Resolve these before the implementation phases that depend on them.
 ### GDPR / retention
 - [x] Deletion orchestrator service (delete by FragmentId across all vaults)
 - [x] Deletion verification and idempotency
-- [ ] Backup handling for erased subjects (expiry or tombstone replay on restore)
+- [ ] Backup handling for erased subjects (expiry or tombstone replay on restore) — PARTIAL: erasure writes a synced tombstone (three FragmentIds per shard, `tombstones.jsonl`) before it deletes, and `tpt-shatter-node replay-tombstones` deletes restored fragments and verifies (tested, including a restored backup and a malformed line). Backups themselves, an audit record per replay, and a restore drill are not built
 - [x] Retention policy enforcement (TTL on fragments): `FileVault` stores each fragment's stored-at time under the AEAD (`nonce || stored_at || sealed`); `FileVault::purge_expired` erases expired files and leaves any that fail to authenticate (tested); the node runs it on `purge_interval_secs` and requires `retention_secs >= canary_period_secs`. Scope: existing fragment files from before this change are unreadable (no migration); purge is per fragment, so a record can lose some fragments before others, which the assembler reports as a failed read
 
 ### Audit trail
