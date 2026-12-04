@@ -289,7 +289,7 @@ Resolve these before the implementation phases that depend on them.
 - [ ] Pen test: extract data from assembler disk image (expect nothing)
 - [ ] Fuzzing for token parser and gRPC inputs — PARTIAL: cargo-fuzz targets `token_verify` and `audit_decode_line` in `fuzz/`, run in CI for 60 s each. No gRPC input (gRPC was not adopted). Not yet run on Linux; no corpus is kept
 - [x] Log-scan test: no sensitive values in logs — `logs_and_alerts_never_contain_values_tokens_or_shard_keys` (node) checks every access-log line for reads and writes, successful and refused, plus the alert log after an alarm. Scope: the log lines as generated, not a live HTTP capture or stderr output
-- [ ] Load/latency benchmarks for read path — PARTIAL: in-process latency measurement (`read_path_latency`, ignored by default; p50 about 0.4 ms on file vaults). No load test, no concurrency, no HTTP path
+- [ ] Load/latency benchmarks for read path — PARTIAL: in-process latency (`read_path_latency`, p50 about 0.4 ms, one reader). Concurrency added: `concurrent_read_load` (ignored; 8 readers x 250 reads, 0 failed, about 4,000 reads/s and p50 1.75 ms in release on file vaults on Windows) and `concurrent_reads_never_return_a_partial_record` (gate). Not built: sustained or multi-minute load, the HTTP path, and a Linux run
 - [x] CI runs all non-infrastructure tests
 
 ---

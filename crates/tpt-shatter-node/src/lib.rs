@@ -1836,6 +1836,93 @@ mod tests {
         fs::remove_dir_all(&root).expect("cleanup");
     }
 
+    /// Concurrent reads against the same node: every read that succeeds returns the whole
+    /// record, and a read that fails returns an error, never a partial record. The count of
+    /// successes and failures is printed, so a run shows how the vault in-flight caps behave.
+    fn concurrent_reads(threads: usize, reads_per_thread: usize) -> (usize, usize, Vec<u128>) {
+        use std::time::Instant;
+        use tpt_shatter_assembler::assemble_with_deadline;
+
+        let root = temp_root("concurrent");
+        let node = Node::build(config(&root), keys()).expect("build");
+        node.shredder().shred(&shard(), record()).expect("shred");
+        let router = node.router();
+        let schema = Arc::clone(&node.schema);
+        let derivation = node.derivation;
+
+        let results: Vec<(usize, usize, Vec<u128>)> = std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..threads)
+                .map(|_| {
+                    let router = Arc::clone(&router);
+                    let schema = Arc::clone(&schema);
+                    scope.spawn(move || {
+                        let mut ok = 0;
+                        let mut failed = 0;
+                        let mut micros = Vec::with_capacity(reads_per_thread);
+                        for _ in 0..reads_per_thread {
+                            let started = Instant::now();
+                            match assemble_with_deadline(
+                                &schema,
+                                &router,
+                                &derivation,
+                                &shard(),
+                                READ_DEADLINE,
+                            ) {
+                                Ok(rebuilt) => {
+                                    assert_eq!(rebuilt.len(), 3, "partial record returned");
+                                    ok += 1;
+                                }
+                                Err(_) => failed += 1,
+                            }
+                            micros.push(started.elapsed().as_micros());
+                        }
+                        (ok, failed, micros)
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|h| h.join().expect("reader thread"))
+                .collect()
+        });
+        fs::remove_dir_all(&root).expect("cleanup");
+
+        let ok = results.iter().map(|r| r.0).sum();
+        let failed = results.iter().map(|r| r.1).sum();
+        let micros = results.into_iter().flat_map(|r| r.2).collect();
+        (ok, failed, micros)
+    }
+
+    #[test]
+    fn concurrent_reads_never_return_a_partial_record() {
+        let (ok, failed, _) = concurrent_reads(4, 25);
+        assert_eq!(ok + failed, 100);
+        assert!(ok > 0, "no read succeeded under light concurrency");
+    }
+
+    /// Measurement, not a gate. Prints throughput and latency percentiles with several readers
+    /// at once. Run with `cargo test -p tpt-shatter-node concurrent_read_load -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "measurement only: run with --ignored --nocapture"]
+    fn concurrent_read_load() {
+        use std::time::Instant;
+
+        const THREADS: usize = 8;
+        const READS: usize = 250;
+        let started = Instant::now();
+        let (ok, failed, mut micros) = concurrent_reads(THREADS, READS);
+        let elapsed = started.elapsed();
+        micros.sort_unstable();
+        let pct = |p: usize| micros[(micros.len() * p / 100).min(micros.len() - 1)];
+        println!(
+            "{THREADS} readers x {READS} reads: ok {ok}, failed {failed}, {:.0} reads/s overall, p50 {} us, p95 {} us, p99 {} us",
+            (ok + failed) as f64 / elapsed.as_secs_f64(),
+            pct(50),
+            pct(95),
+            pct(99)
+        );
+    }
+
     #[test]
     fn reads_are_attributed_to_the_caller_the_token_was_issued_to() {
         use tpt_shatter_common::{

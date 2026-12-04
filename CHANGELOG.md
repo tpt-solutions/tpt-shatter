@@ -14,6 +14,7 @@ All notable changes to this project are documented here. The format follows
 - `tpt-shatter-token`: HMAC-SHA256 capability tokens with TTL, scope binding, and key rotation.
 - Pipeline test that emits into the embedded `StrataSink` and checks the JSONL log and count view for raw identifiers.
 - `insight-vault/README.md` documents the analytics storage layout.
+- Concurrent read tests on the node read path: a gate that no read returns a partial record, and an ignored load measurement (`concurrent_read_load`).
 - Erasure writes a synced tombstone (three FragmentIds per shard) before it deletes. `tpt-shatter-node replay-tombstones <config.json>` deletes erased fragments that a restore brought back, and verifies.
 
 ### Changed
