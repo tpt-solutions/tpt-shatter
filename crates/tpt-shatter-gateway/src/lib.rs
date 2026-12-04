@@ -13,8 +13,8 @@
 
 mod http;
 mod ingest;
-pub mod remote;
 mod ratelimit;
+pub mod remote;
 mod service;
 mod tls;
 

@@ -1,0 +1,83 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+#
+# Prometheus alert rules for tpt-shatter-node. Metric names come from
+# crates/tpt-shatter-node/src/metrics.rs. Scrape the node's `metrics_listen` address from the
+# management network only.
+#
+# Not deployed: no Alertmanager receiver is configured here. Routing of `severity: page`
+# alerts to a pager or SIEM is still open (todo.md, Phase 10, notification channel).
+
+groups:
+  - name: tpt-shatter-canary
+    rules:
+      - alert: CanaryAlarmFired
+        expr: increase(tpt_shatter_canary_alarms_total[10m]) > 0
+        labels:
+          severity: page
+        annotations:
+          summary: "Canary record was read or deleted; key rotation was triggered"
+          description: >-
+            A canary FragmentId was observed. The node rotates the token key and pushes
+            the rotation to gateways. Follow docs/RUNBOOK.md, canary alarm response.
+
+  - name: tpt-shatter-vaults
+    rules:
+      - alert: VaultBreakerOpen
+        expr: max by (vault) (tpt_shatter_vault_breaker_open) == 1
+        for: 2m
+        labels:
+          severity: page
+        annotations:
+          summary: "Vault {{ $labels.vault }} circuit breaker is open"
+          description: "Reads that need this vault fail until it recovers. Check the vault service."
+
+      - alert: VaultConsecutiveFailures
+        expr: max by (vault) (tpt_shatter_vault_consecutive_failures) >= 3
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Vault {{ $labels.vault }} is failing"
+          description: "Consecutive failures are rising before the breaker opens."
+
+      - alert: VaultCallsSaturated
+        expr: max by (vault) (tpt_shatter_vault_in_flight) >= 64
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Vault {{ $labels.vault }} is at its in-flight cap"
+          description: "Calls are refused at once. A stalled vault is the usual cause."
+
+  - name: tpt-shatter-access
+    rules:
+      - alert: AccessServerErrors
+        expr: |
+          sum(rate(tpt_shatter_access_total{status=~"5.."}[5m]))
+            / clamp_min(sum(rate(tpt_shatter_access_total[5m])), 1e-9) > 0.05
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "More than 5% of requests return 5xx"
+
+      - alert: AccessRefusedSpike
+        expr: sum(rate(tpt_shatter_access_total{status=~"401|403|429"}[5m])) > 5
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Refused requests (401, 403, 429) above 5 per second"
+          description: "Possible token abuse or a misconfigured caller. Check codes in the access log."
+
+      - alert: AssemblyLatencyHigh
+        expr: |
+          histogram_quantile(0.99, sum by (le) (rate(tpt_shatter_assembly_seconds_bucket[5m]))) > 0.5
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "p99 read assembly latency is above 500 ms"
+
+# No retention-stall alert: the purge counter only moves when fragments are purged, so zero
+# increase is normal. A "purge runs" metric would be needed to alert on a stopped purge loop.

@@ -63,7 +63,7 @@ Resolve these before the implementation phases that depend on them.
 - [x] Add `CONTRIBUTING.md` (contributions by issue only; no pull requests accepted)
 - [ ] Set up `cargo-deny` license check as a required CI gate
 - [x] Add `SECURITY.md` (disclosure process)
-- [ ] Add workspace-wide lint rules (partial: `unsafe` denied and `dbg!` denied; sensitive-type logging lint still pending)
+- [ ] Add workspace-wide lint rules (partial: `unsafe` denied and `dbg!` denied; sensitive-type logging is checked by a static test, `crates/tpt-shatter-node/tests/log_lint.rs`, not a clippy lint)
 
 ---
 
@@ -103,7 +103,7 @@ Resolve these before the implementation phases that depend on them.
 - [x] Token issuer service/endpoint (called by host app after upstream auth) — built in `tpt-shatter-node` (`POST /v1/tokens`): bearer secrets stored as SHA-256, scope and TTL policy per caller, delete never issuable, issuance audited to a keyed chain before release (tested, and smoke-tested end to end over HTTP). Gaps: caller auth is secrets only unless client_ca is set. Caller identity is recorded (token v2, keyed digest in the chain). Duplicate caller names are refused at startup (tested)
 - [x] Replay-resistance decision implemented (e.g. nonce/short TTL only) and documented
 - [x] Unit tests: expiry, tamper, wrong scope, wrong shard, wrong key, rotated key
-- [ ] Fuzz tests for token parser (partial: proptest stand-in in place; real cargo-fuzz targets still pending)
+- [ ] Fuzz tests for token parser (partial: proptest stand-in in place; cargo-fuzz target `token_verify` in `fuzz/` runs in the CI `fuzz` job for 60 s; it compiles on Windows but does not link there, so it has not yet run on Linux)
 - [x] Docs + license headers
 
 ---
@@ -244,8 +244,8 @@ Resolve these before the implementation phases that depend on them.
 - [x] Structured JSON logging (`tracing`), with redaction types so sensitive values cannot be logged — the node binary logs one JSON object per line to stderr via `init_logging`; all log calls are `tracing` events with counts, codes, and hashes. Redaction: the core types (`ShardKey`, `FragmentId`, `Record`, `CapabilityToken`, `FragmentPayload`) print `Debug` without their values
 - [x] Metrics: latency, vault connection status, error codes — Prometheus text at `/metrics` on the optional `metrics_listen` listener (`metrics.rs`, tested over real HTTP). Counts requests by status and gateway code, canary alarms, analytics emitted, fragments purged, a read-assembly latency histogram, and per-vault breaker state and failures read at scrape time. Labels are fixed vocabulary only. Put the listener on the management network. Not built: an OTLP exporter (see DECISIONS.md)
 - [x] OTLP/OpenTelemetry export — decided: an OpenTelemetry Collector beside each node reads stdout logs and scrapes `/metrics` (DECISIONS.md). Deployment of the Collector is Phase 12 work. In-process exporter deferred unless a deployment cannot run a sidecar
-- [ ] Grafana dashboards and alerts
-- [ ] Lint/test that blocks logging of payloads, fragments, FragmentIds, user identifiers — PARTIAL: a test (`logs_and_alerts_never_contain_values_tokens_or_shard_keys`) runs the access-log lines and alert log through the same JSON subscriber the binary installs and checks for values, tokens, and shard keys. It covers the lines the HTTP layer passes to the sink, not every log call, and there is no static lint yet
+- [ ] Grafana dashboards and alerts — PARTIAL: `infrastructure/observability/` has a dashboard (`grafana-dashboard.json`) and Prometheus alert rules (`prometheus-alerts.yml`), both checked for valid syntax. Not imported or deployed; no Alertmanager receiver, so `page` alerts go nowhere yet
+- [ ] Lint/test that blocks logging of payloads, fragments, FragmentIds, user identifiers — PARTIAL: a test (`logs_and_alerts_never_contain_values_tokens_or_shard_keys`) runs the access-log lines and alert log through the same JSON subscriber the binary installs and checks for values, tokens, and shard keys. It covers the lines the HTTP layer passes to the sink. A static test (`crates/tpt-shatter-node/tests/log_lint.rs`) scans every tracing call in the workspace and fails if one names a sensitive identifier. It matches names, not types, so it cannot see a sensitive value passed under an innocent name
 
 ---
 
@@ -287,7 +287,7 @@ Resolve these before the implementation phases that depend on them.
 - [x] Pen test: cross-vault query attempts — a vault B fragment copied over a vault A file reads nothing (`a_fragment_copied_into_another_vault_reads_nothing`, node level). Attacks through the query API are not separately tested; the router has no cross-vault path to test
 - [x] Pen test: token replay, tamper, expiry — node-level tests through `Gateway::read`, not HTTP. Replay is accepted within the TTL and refused after it, by decision (DECISIONS.md); tampered signatures and shard-swapped tokens read nothing
 - [ ] Pen test: extract data from assembler disk image (expect nothing)
-- [ ] Fuzzing for token parser and gRPC inputs
+- [ ] Fuzzing for token parser and gRPC inputs — PARTIAL: cargo-fuzz targets `token_verify` and `audit_decode_line` in `fuzz/`, run in CI for 60 s each. No gRPC input (gRPC was not adopted). Not yet run on Linux; no corpus is kept
 - [x] Log-scan test: no sensitive values in logs — `logs_and_alerts_never_contain_values_tokens_or_shard_keys` (node) checks every access-log line for reads and writes, successful and refused, plus the alert log after an alarm. Scope: the log lines as generated, not a live HTTP capture or stderr output
 - [ ] Load/latency benchmarks for read path — PARTIAL: in-process latency measurement (`read_path_latency`, ignored by default; p50 about 0.4 ms on file vaults). No load test, no concurrency, no HTTP path
 - [x] CI runs all non-infrastructure tests

@@ -8,12 +8,12 @@
 
 mod alarm;
 mod alert;
+mod audit;
 mod audit_store;
 mod digest;
-mod key_file;
-mod audit;
 mod error;
 mod fragment_id;
+mod key_file;
 mod payload;
 mod record;
 mod retention;
@@ -24,16 +24,16 @@ mod vault;
 mod zero;
 
 pub use alarm::{Alarm, Responder};
-pub use audit_store::AuditStore;
-pub use digest::keyed_digest;
-pub use key_file::read_key_file;
 pub use alert::AlertLog;
 pub use audit::{
     AUDIT_DIGEST_LEN, AuditAction, AuditChain, AuditEvent, AuditRecord, AuditReport, report,
     verify_chain,
 };
+pub use audit_store::AuditStore;
+pub use digest::keyed_digest;
 pub use error::ShatterError;
 pub use fragment_id::{FRAGMENT_ID_LEN, FragmentId};
+pub use key_file::read_key_file;
 pub use payload::FragmentPayload;
 pub use record::Record;
 pub use retention::RetentionPolicy;

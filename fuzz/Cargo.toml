@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Copyright (c) 2026 TPT Solutions
+
+# cargo-fuzz harness for the untrusted-input parsers. Not a workspace member: it needs
+# nightly and libFuzzer. Run from the repository root with `cargo +nightly fuzz run <target>`.
+
+[package]
+name = "tpt-shatter-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+tpt-shatter-token = { path = "../crates/tpt-shatter-token" }
+tpt-shatter-common = { path = "../crates/tpt-shatter-common" }
+
+[[bin]]
+name = "token_verify"
+path = "fuzz_targets/token_verify.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "audit_decode_line"
+path = "fuzz_targets/audit_decode_line.rs"
+test = false
+doc = false
+bench = false
+
+[workspace]

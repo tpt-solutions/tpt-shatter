@@ -37,8 +37,8 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpListener;
 use tokio_rustls::TlsAcceptor;
 use tpt_shatter_common::{
-    AuditAction, AuditEvent, CALLER_TAG_LEN, DEFAULT_TOKEN_TTL_SECS,
-    Scope, Scopes, ShardKey, ShatterError,
+    AuditAction, AuditEvent, CALLER_TAG_LEN, DEFAULT_TOKEN_TTL_SECS, Scope, Scopes, ShardKey,
+    ShatterError,
 };
 use tpt_shatter_token::{MAX_TTL_SECS, Signer};
 use tpt_shatter_vault_client::keyed_digest;

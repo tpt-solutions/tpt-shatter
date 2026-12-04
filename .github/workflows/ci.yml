@@ -28,6 +28,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
+      - run: bash scripts/gen-test-fixtures.sh
       - run: cargo clippy --workspace --all-targets -- -D warnings
 
   test:
@@ -35,6 +36,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - run: bash scripts/gen-test-fixtures.sh
       - run: cargo test --workspace
 
   spdx-headers:
@@ -67,3 +69,21 @@ jobs:
       - uses: rustsec/audit-check@v2
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
+
+  fuzz:
+    # cargo-fuzz needs nightly and libFuzzer, which does not link on Windows. Each target runs
+    # for a fixed time; a crash fails the job and the artifact holds the reproducer.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+      - uses: taiki-e/install-action@cargo-fuzz
+      - name: token_verify
+        run: cargo fuzz run token_verify -- -max_total_time=60
+      - name: audit_decode_line
+        run: cargo fuzz run audit_decode_line -- -max_total_time=60
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: fuzz-artifacts
+          path: fuzz/artifacts/
