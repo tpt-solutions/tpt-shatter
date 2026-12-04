@@ -84,7 +84,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@nightly
-      - uses: taiki-e/install-action@cargo-fuzz
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-fuzz
       - name: token_verify
         run: cargo fuzz run token_verify -- -max_total_time=60
       - name: audit_decode_line
